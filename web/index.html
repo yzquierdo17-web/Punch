@@ -79,6 +79,7 @@
     <div class="card">
       <div class="timer" id="timer">0:00:00</div>
       <div class="since" id="since">Tap Clock in to start your shift</div>
+      <div style="text-align:center"><button class="ghost small hide" id="editStart" style="padding:6px 12px;margin-top:6px">Edit clock-in time</button></div>
       <div style="margin-top:14px" id="clockBtns"></div>
       <label for="shiftNote">Note for this shift (optional)</label>
       <input id="shiftNote" placeholder="Project, job site, task…">
@@ -92,6 +93,11 @@
       <div class="row between"><h3>Overtime this week</h3><span class="small muted" id="otInfo"></span></div>
       <div style="height:10px;background:var(--card2);border-radius:999px;overflow:hidden"><div id="otBar" style="height:100%;width:0;background:var(--accent)"></div></div>
       <div class="small muted" style="margin-top:6px" id="otLeft"></div>
+    </div>
+    <button class="big ghost" id="addManual" style="margin-bottom:12px">+ Add hours manually</button>
+    <div class="card">
+      <div class="row between"><h3>Recent shifts</h3><span class="small muted">Tap to edit</span></div>
+      <div class="list" id="recent"></div>
     </div>
   </section>
 
@@ -161,13 +167,14 @@
   <form method="dialog" id="dlgForm">
     <h3 id="dlgTitle">Shift</h3>
     <label for="dDate">Date</label><input id="dDate" type="date" required>
+    <label class="row hide" id="dStillWrap" style="gap:8px;color:var(--text);font-size:14px;margin-top:12px"><input type="checkbox" id="dStill" style="width:auto"> Still clocked in</label>
     <div class="grid2">
       <div><label for="dIn">Clock in</label><input id="dIn" type="time" required></div>
-      <div><label for="dOut">Clock out</label><input id="dOut" type="time" required></div>
+      <div id="dOutWrap"><label for="dOut">Clock out</label><input id="dOut" type="time" required></div>
     </div>
-    <label for="dBreak">Unpaid break (minutes)</label><input id="dBreak" type="number" min="0" step="1" inputmode="numeric" value="0">
+    <div id="dBreakWrap"><label for="dBreak">Unpaid break (minutes)</label><input id="dBreak" type="number" min="0" step="1" inputmode="numeric" value="0"></div>
     <label for="dNote">Note</label><input id="dNote">
-    <div class="small muted" style="margin-top:8px">If clock out is earlier than clock in, the shift runs past midnight.</div>
+    <div class="small muted" style="margin-top:8px" id="dHint">If clock out is earlier than clock in, the shift runs past midnight.</div>
     <div class="row" style="margin-top:16px">
       <button type="button" class="ghost danger" id="dDel">Delete</button>
       <div style="flex:1"></div>
@@ -311,6 +318,12 @@
     $('otBar').style.width = thr ? Math.min(100, w.total/thr*100) + '%' : '0';
     $('otBar').style.background = w.ot > 0 ? 'var(--warn)' : 'var(--accent)';
     $('otInfo').textContent = hrs(w.total) + ' / ' + (+db.settings.otAfter) + ' hrs';
+    const rec = db.shifts.filter(s => s.end != null).sort((x,y) => y.start - x.start).slice(0, 5);
+    const recKey = rec.map(s => s.id + s.start + s.end + s.note + s.breaks.length).join('|');
+    if ($('recent').dataset.k !== recKey) { $('recent').dataset.k = recKey;
+      $('recent').innerHTML = rec.length ? rec.map(s => rowHtml(s, workMs(s, now), 0, now)).join('') : '<div class="empty">No shifts yet. Clock in or add hours manually.</div>';
+      bindRows($('recent')); }
+    $('editStart').classList.toggle('hide', !a);
     $('otLeft').textContent = w.ot > 0 ? hrs(w.ot) + ' hrs of overtime so far' : hrs(Math.max(0, thr - w.total)) + ' hrs until overtime';
   }
 
@@ -326,15 +339,19 @@
     $('barLbl').innerHTML = w.days.map((d,i) => `<div>${addDays(ws,i).toLocaleDateString([], {weekday:'narrow'})}<br><b style="color:var(--text)">${(d.reg+d.ot) ? hrs(d.reg+d.ot) : '·'}</b></div>`).join('');
     $('wReg').textContent = hrs(w.reg); $('wOt').textContent = hrs(w.ot); $('wTot').textContent = hrs(w.total);
     $('wPay').textContent = db.settings.rate ? money(w.pay) : 'Set rate';
-    $('wList').innerHTML = w.rows.length ? w.rows.slice().reverse().map(r => `
-      <div class="item" data-id="${r.s.id}">
-        <div><b>${dshort(r.s.start)}</b>${r.ot >= 18000 ? '<span class="pill">OT ' + hrs(r.ot) + '</span>' : ''}
-          <div class="small muted t">${tm(r.s.start)} – ${r.s.end ? tm(r.s.end) : 'now'}${r.s.breaks.length ? ' · ' + Math.round(breakMs(r.s, now)/60000) + 'm break' : ''}</div>
-          ${r.s.note ? `<div class="small muted">${esc(r.s.note)}</div>` : ''}</div>
-        <div class="t"><b>${hrs(r.w)}</b> <span class="muted small">h</span></div>
-      </div>`).join('') : '<div class="empty">No shifts this week</div>';
-    $('wList').querySelectorAll('.item').forEach(el => el.onclick = () => openDlg(db.shifts.find(s => s.id === el.dataset.id)));
+    $('wList').innerHTML = w.rows.length ? w.rows.slice().reverse().map(r => rowHtml(r.s, r.w, r.ot, now)).join('') : '<div class="empty">No shifts this week</div>';
+    bindRows($('wList'));
   }
+
+  function rowHtml(sh, w, ot, now){
+    return `<div class="item" data-id="${sh.id}">
+        <div><b>${dshort(sh.start)}</b>${ot >= 18000 ? '<span class="pill">OT ' + hrs(ot) + '</span>' : ''}${sh.end == null ? '<span class="pill" style="background:rgba(74,222,128,.15);color:var(--accent)">Active</span>' : ''}
+          <div class="small muted t">${tm(sh.start)} – ${sh.end ? tm(sh.end) : 'now'}${sh.breaks.length ? ' · ' + Math.round(breakMs(sh, now)/60000) + 'm break' : ''}</div>
+          ${sh.note ? `<div class="small muted">${esc(sh.note)}</div>` : ''}</div>
+        <div class="t"><b>${hrs(w)}</b> <span class="muted small">h</span></div>
+      </div>`;
+  }
+  function bindRows(el){ el.querySelectorAll('.item').forEach(it => it.onclick = () => openDlg(db.shifts.find(s => s.id === it.dataset.id))); }
 
   function renderSettings(){
     const s = db.settings;
@@ -360,32 +377,60 @@
   let editing = null;
   const toDateInput = ts => dayKey(ts);
   const toTimeInput = ts => { const d = new Date(ts); return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); };
+  function syncStill(){
+    const still = $('dStill').checked;
+    $('dOutWrap').classList.toggle('hide', still); $('dOut').required = !still;
+    $('dBreakWrap').classList.toggle('hide', still && !!editing && editing.end == null);
+    $('dHint').textContent = still ? 'The shift keeps running from this clock-in time.' : 'If clock out is earlier than clock in, the shift runs past midnight.';
+      }
   function openDlg(sh){
     editing = sh || null;
     const now = Date.now();
-    $('dlgTitle').textContent = sh ? 'Edit shift' : 'Add shift';
+    const isActive = !!sh && sh.end == null;
+    $('dlgTitle').textContent = !sh ? 'Add hours' : isActive ? 'Edit current shift' : 'Edit shift';
     $('dDel').classList.toggle('hide', !sh);
     $('dDate').value = toDateInput(sh ? sh.start : now);
     $('dIn').value = sh ? toTimeInput(sh.start) : '09:00';
     $('dOut').value = sh ? toTimeInput(sh.end ?? now) : '17:00';
     $('dBreak').value = sh ? Math.round(breakMs(sh, now)/60000) : 30;
     $('dNote').value = sh ? (sh.note || '') : '';
+    // "Still clocked in" is offered for the running shift, or when adding while nothing is running
+    const canStill = isActive || (!sh && !active());
+    $('dStillWrap').classList.toggle('hide', !canStill);
+    $('dStill').checked = isActive;
+    syncStill();
     $('dlg').showModal();
   }
+  $('dStill').onchange = syncStill;
   $('addBtn').onclick = () => openDlg(null);
+  $('addManual').onclick = () => openDlg(null);
+  $('editStart').onclick = () => openDlg(active());
   $('dCancel').onclick = () => $('dlg').close();
-  $('dDel').onclick = async () => { if (!editing) return; const sh = editing; $('dlg').close(); if (await ask('Delete this shift?', 'Delete')) { db.shifts = db.shifts.filter(s => s !== sh); dropShift(sh.id); render(); toast('Shift deleted'); } };
+  $('dDel').onclick = async () => { if (!editing) return; const sh = editing; $('dlg').close(); if (await ask('Delete this shift?', 'Delete')) { db.shifts = db.shifts.filter(s => s.id !== sh.id); dropShift(sh.id); render(); toast('Shift deleted'); } };
   $('dlgForm').onsubmit = e => {
     e.preventDefault();
+    const now = Date.now();
     const start = new Date($('dDate').value + 'T' + $('dIn').value).getTime();
-    let end = new Date($('dDate').value + 'T' + $('dOut').value).getTime();
-    if (end <= start) end += 864e5;
-    const bm = Math.max(0, parseInt($('dBreak').value) || 0) * 60000;
-    if (bm >= end - start) { toast('Break is longer than the shift'); return; }
-    const breaks = bm ? [{ s: start, e: start + bm }] : [];
-    const data = { start, end, breaks, note: $('dNote').value.trim() };
-    let sh; if (editing) sh = Object.assign(editing, data); else { sh = { id: uid(), ...data }; db.shifts.push(sh); }
-    pushShift(sh); $('dlg').close(); render(); toast('Saved');
+    if (isNaN(start)) { toast('Pick a date and clock-in time'); return; }
+    const still = !$('dStillWrap').classList.contains('hide') && $('dStill').checked;
+    const cur = editing && db.shifts.find(s => s.id === editing.id);
+    let data;
+    if (still) {
+      if (start > now) { toast('Clock-in time is in the future'); return; }
+      if (!editing && active()) { toast('A shift is already running'); return; }
+      let breaks;
+      if (cur && cur.end == null) breaks = cur.breaks.filter(b => b.s >= start); // keep the running shift's real breaks
+      else { const bm = Math.max(0, parseInt($('dBreak').value) || 0) * 60000; breaks = bm ? [{ s: start, e: start + bm }] : []; }
+      data = { start, end: null, breaks, note: $('dNote').value.trim() };
+    } else {
+      let end = new Date($('dDate').value + 'T' + $('dOut').value).getTime();
+      if (end <= start) end += 864e5;
+      const bm = Math.max(0, parseInt($('dBreak').value) || 0) * 60000;
+      if (bm >= end - start) { toast('Break is longer than the shift'); return; }
+      data = { start, end, breaks: bm ? [{ s: start, e: start + bm }] : [], note: $('dNote').value.trim() };
+    }
+    let sh; if (cur) sh = Object.assign(cur, data); else { sh = { id: editing ? editing.id : uid(), ...data }; db.shifts.push(sh); }
+    $('clockBtns').dataset.state = ''; pushShift(sh); $('dlg').close(); render(); toast('Saved');
   };
 
 

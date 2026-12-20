@@ -131,8 +131,12 @@ private fun BigButton(text: String, bg: Color, fg: Color, modifier: Modifier = M
 // ---------------- Clock ----------------
 @Composable
 private fun ClockScreen(data: AppData, now: Long) {
+    val ctx = LocalContext.current
     val a = data.active
     var note by rememberSaveable(a?.id) { mutableStateOf(a?.note ?: "") }
+    LaunchedEffect(a?.note) { if (a != null && a.note != note) note = a.note }
+    var editing by remember { mutableStateOf<Shift?>(null) }
+    var adding by remember { mutableStateOf(false) }
     Card {
         Text(clockText(a?.workMs(now) ?: 0L), fontSize = 56.sp, fontWeight = FontWeight.Bold, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center)
         Text(
@@ -140,7 +144,10 @@ private fun ClockScreen(data: AppData, now: Long) {
             else "Clocked in at ${t(a.start)}" + if (a.breaks.isNotEmpty()) " · breaks ${a.breakMs(now) / 60000} min" else "",
             color = P.muted, fontSize = 13.sp, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center,
         )
-        Spacer(Modifier.height(14.dp))
+        if (a != null) Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+            TextButton({ editing = a }) { Text("Edit clock-in time", fontSize = 13.sp) }
+        }
+        Spacer(Modifier.height(if (a != null) 4.dp else 14.dp))
         if (a == null) {
             BigButton("Clock in", P.green, P.greenInk) { Repo.clockIn(note); }
         } else {
@@ -174,6 +181,36 @@ private fun ClockScreen(data: AppData, now: Long) {
         )
         Spacer(Modifier.height(6.dp))
         Text(if (w.overtime > 0) "${hoursText(w.overtime)} hrs of overtime so far" else "${hoursText(maxOf(0L, thr - w.total))} hrs until overtime", color = P.muted, fontSize = 13.sp)
+    }
+    OutlinedButton({ adding = true }, Modifier.fillMaxWidth().height(56.dp).padding(bottom = 0.dp), shape = RoundedCornerShape(14.dp)) {
+        Text("+ Add hours manually", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+    }
+    Spacer(Modifier.height(12.dp))
+    val recent = data.shifts.filter { it.end != null }.sortedByDescending { it.start }.take(5)
+    Card {
+        Row { Text("Recent shifts", fontWeight = FontWeight.SemiBold); Spacer(Modifier.weight(1f)); Text("Tap to edit", color = P.muted, fontSize = 13.sp) }
+        if (recent.isEmpty()) Text("No shifts yet. Clock in or add hours manually.", color = P.muted, modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp), textAlign = TextAlign.Center)
+        recent.forEach { sh -> ShiftRow(sh, sh.workMs(now), 0, now) { editing = sh } }
+    }
+
+    if (adding || editing != null) ShiftDialog(ctx, editing, data.active != null, now) { adding = false; editing = null }
+}
+
+@Composable
+private fun ShiftRow(sh: Shift, work: Long, overtime: Long, now: Long, onClick: () -> Unit) {
+    HorizontalDivider(color = P.line)
+    Row(Modifier.fillMaxWidth().clickable(onClick = onClick).padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(sh.start.toLocalDate().format(dayFmt), fontWeight = FontWeight.Bold)
+                if (overtime >= 18_000) Text("  OT ${hoursText(overtime)}", color = P.amber, fontSize = 11.sp)
+                if (sh.end == null) Text("  Active", color = P.green, fontSize = 11.sp)
+            }
+            val brk = sh.breakMs(now) / 60000
+            Text("${t(sh.start)} – ${sh.end?.let { t(it) } ?: "now"}" + if (brk > 0) " · ${brk}m break" else "", color = P.muted, fontSize = 13.sp)
+            if (sh.note.isNotBlank()) Text(sh.note, color = P.muted, fontSize = 13.sp)
+        }
+        Text(hoursText(work), fontWeight = FontWeight.Bold); Text(" h", color = P.muted, fontSize = 13.sp)
     }
 }
 
@@ -227,29 +264,22 @@ private fun ReportsScreen(data: AppData, now: Long) {
             FilledTonalButton({ adding = true }) { Text("+ Add") }
         }
         if (w.rows.isEmpty()) Text("No shifts this week", color = P.muted, modifier = Modifier.fillMaxWidth().padding(vertical = 18.dp), textAlign = TextAlign.Center)
-        w.rows.reversed().forEach { r ->
-            HorizontalDivider(color = P.line)
-            Row(Modifier.fillMaxWidth().clickable { editing = r.shift }.padding(vertical = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(r.shift.start.toLocalDate().format(dayFmt), fontWeight = FontWeight.Bold)
-                        if (r.overtime >= 18_000) Text("  OT ${hoursText(r.overtime)}", color = P.amber, fontSize = 11.sp)
-                    }
-                    val brk = r.shift.breakMs(now) / 60000
-                    Text("${t(r.shift.start)} – ${r.shift.end?.let { t(it) } ?: "now"}" + if (brk > 0) " · ${brk}m break" else "", color = P.muted, fontSize = 13.sp)
-                    if (r.shift.note.isNotBlank()) Text(r.shift.note, color = P.muted, fontSize = 13.sp)
-                }
-                Text(hoursText(r.work), fontWeight = FontWeight.Bold); Text(" h", color = P.muted, fontSize = 13.sp)
-            }
-        }
+        w.rows.reversed().forEach { r -> ShiftRow(r.shift, r.work, r.overtime, now) { editing = r.shift } }
     }
     OutlinedButton({ exporter(data, ws, ws.plusDays(6), "hours-week-$ws.csv") }, Modifier.fillMaxWidth().height(54.dp)) { Text("Export this week (CSV)") }
 
-    if (adding || editing != null) ShiftDialog(ctx, editing, now) { adding = false; editing = null }
+    if (adding || editing != null) ShiftDialog(ctx, editing, data.active != null, now) { adding = false; editing = null }
 }
 
+/**
+ * Add or edit a shift. "Still clocked in" is offered for the running shift (to fix its
+ * clock-in time) or when adding while nothing is running (forgot to tap Clock in).
+ */
 @Composable
-private fun ShiftDialog(ctx: Context, shift: Shift?, now: Long, close: () -> Unit) {
+private fun ShiftDialog(ctx: Context, shift: Shift?, hasActive: Boolean, now: Long, close: () -> Unit) {
+    val isActive = shift != null && shift.end == null
+    val canStill = isActive || (shift == null && !hasActive)
+    var still by remember { mutableStateOf(isActive) }
     var date by remember { mutableStateOf(shift?.start?.toLocalDate() ?: now.toLocalDate()) }
     var tin by remember { mutableStateOf(shift?.let { Instant.ofEpochMilli(it.start).atZone(zone).toLocalTime() } ?: LocalTime.of(9, 0)) }
     var tout by remember { mutableStateOf(if (shift == null) LocalTime.of(17, 0) else Instant.ofEpochMilli(shift.end ?: now).atZone(zone).toLocalTime()) }
@@ -266,26 +296,37 @@ private fun ShiftDialog(ctx: Context, shift: Shift?, now: Long, close: () -> Uni
     }
     AlertDialog(
         onDismissRequest = close,
-        title = { Text(if (shift == null) "Add shift" else "Edit shift") },
+        title = { Text(if (shift == null) "Add hours" else if (isActive) "Edit current shift" else "Edit shift") },
         text = {
             Column {
+                if (canStill) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { still = !still }) {
+                    Checkbox(still, { still = it }); Text("Still clocked in")
+                }
                 OutlinedButton({ DatePickerDialog(ctx, { _, y, m, d -> date = LocalDate.of(y, m + 1, d) }, date.year, date.monthValue - 1, date.dayOfMonth).show() }, Modifier.fillMaxWidth()) {
                     Text(date.format(dayFmt))
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 8.dp)) {
                     OutlinedButton({ TimePickerDialog(ctx, { _, h, m -> tin = LocalTime.of(h, m) }, tin.hour, tin.minute, false).show() }, Modifier.weight(1f)) { Text("In ${tin.format(timeFmt)}") }
-                    OutlinedButton({ TimePickerDialog(ctx, { _, h, m -> tout = LocalTime.of(h, m) }, tout.hour, tout.minute, false).show() }, Modifier.weight(1f)) { Text("Out ${tout.format(timeFmt)}") }
+                    if (!still) OutlinedButton({ TimePickerDialog(ctx, { _, h, m -> tout = LocalTime.of(h, m) }, tout.hour, tout.minute, false).show() }, Modifier.weight(1f)) { Text("Out ${tout.format(timeFmt)}") }
                 }
-                OutlinedTextField(brk, { brk = it.filter(Char::isDigit) }, Modifier.fillMaxWidth().padding(top = 8.dp),
+                if (!(still && isActive)) OutlinedTextField(brk, { brk = it.filter(Char::isDigit) }, Modifier.fillMaxWidth().padding(top = 8.dp),
                     label = { Text("Unpaid break (minutes)") }, singleLine = true, keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number))
                 OutlinedTextField(note, { note = it }, Modifier.fillMaxWidth().padding(top = 8.dp), label = { Text("Note") }, singleLine = true)
-                Text("If clock out is earlier than clock in, the shift runs past midnight.", color = P.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
+                Text(if (still) "The shift keeps running from this clock-in time." else "If clock out is earlier than clock in, the shift runs past midnight.", color = P.muted, fontSize = 12.sp, modifier = Modifier.padding(top = 8.dp))
                 if (shift != null) TextButton({ confirmDelete = true }) { Text("Delete shift", color = P.red) }
             }
         },
         confirmButton = {
             TextButton({
                 val start = date.atTime(tin).atZone(zone).toInstant().toEpochMilli()
+                if (canStill && still) {
+                    if (start > System.currentTimeMillis()) { Toast.makeText(ctx, "Clock-in time is in the future", Toast.LENGTH_SHORT).show(); return@TextButton }
+                    val current = shift?.let { s -> Repo.data.value.shifts.firstOrNull { it.id == s.id } }
+                    val breaks = if (current != null && current.end == null) current.breaks.filter { it.start >= start }
+                        else (brk.toLongOrNull() ?: 0).let { m -> if (m > 0) listOf(Break(start, start + m * 60000)) else emptyList() }
+                    Repo.upsert(Shift(shift?.id ?: Repo.newId(), start, null, breaks, note.trim()))
+                    close(); return@TextButton
+                }
                 var end = date.atTime(tout).atZone(zone).toInstant().toEpochMilli()
                 if (end <= start) end += 86_400_000L
                 val bm = (brk.toLongOrNull() ?: 0) * 60000
