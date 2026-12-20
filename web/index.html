@@ -1,0 +1,449 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0f1115">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<title>Punch — Work Hours</title>
+<meta name="claude:search" content="A work hour tracker app with a big clock-in and clock-out button, break tracking and a live shift timer. Weekly reports show regular and overtime hours as bars, with estimated gross pay from an hourly rate. Shifts can be added or edited by hand and exported as CSV. Similar to a timesheet or punch clock app, in a dark mobile-first design.">
+<style>
+  :root{color-scheme:dark;
+    --bg:#0f1115;--card:#181b22;--card2:#20242d;--line:#2a2f3a;--text:#eef0f4;--muted:#8b93a3;
+    --accent:#4ade80;--accent-ink:#06210f;--warn:#fbbf24;--danger:#f87171;--blue:#60a5fa;
+    --r:16px;
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{margin:0;background:var(--bg);color:var(--text);font:15px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+  body{padding-bottom:84px}
+  header{padding:18px 18px 6px;display:flex;align-items:center;justify-content:space-between}
+  header h1{font-size:20px;margin:0;letter-spacing:.3px}
+  header h1 span{color:var(--accent)}
+  main{padding:8px 14px;max-width:640px;margin:0 auto}
+  .card{background:var(--card);border:1px solid var(--line);border-radius:var(--r);padding:16px;margin-bottom:12px}
+  .muted{color:var(--muted)}
+  .small{font-size:13px}
+  .row{display:flex;gap:10px;align-items:center}
+  .between{justify-content:space-between}
+  .grid2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+  .grid3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px}
+  .stat{background:var(--card2);border-radius:12px;padding:12px}
+  .stat b{display:block;font-size:20px;font-variant-numeric:tabular-nums}
+  .stat span{font-size:12px;color:var(--muted)}
+  .status{display:inline-flex;align-items:center;gap:8px;font-size:13px;color:var(--muted)}
+  .dot{width:10px;height:10px;border-radius:50%;background:#555}
+  .dot.on{background:var(--accent);box-shadow:0 0 0 4px rgba(74,222,128,.15)}
+  .dot.brk{background:var(--warn);box-shadow:0 0 0 4px rgba(251,191,36,.15)}
+  .timer{font-size:56px;font-weight:700;text-align:center;font-variant-numeric:tabular-nums;letter-spacing:1px;margin:10px 0 2px}
+  .since{text-align:center;color:var(--muted);font-size:13px;min-height:18px}
+  button{font:inherit;border:0;border-radius:12px;padding:12px 14px;background:var(--card2);color:var(--text);cursor:pointer}
+  button:active{transform:scale(.98)}
+  .big{width:100%;padding:18px;font-size:18px;font-weight:700;border-radius:14px}
+  .go{background:var(--accent);color:var(--accent-ink)}
+  .stop{background:var(--danger);color:#2a0707}
+  .brkbtn{background:var(--warn);color:#2b1d00}
+  .ghost{background:transparent;border:1px solid var(--line)}
+  .danger{color:var(--danger)}
+  input,select,textarea{font:inherit;width:100%;background:var(--card2);color:var(--text);border:1px solid var(--line);border-radius:10px;padding:10px}
+  label{font-size:12px;color:var(--muted);display:block;margin:10px 0 4px}
+  .list .item{display:flex;justify-content:space-between;align-items:center;padding:12px 0;border-top:1px solid var(--line)}
+  .list .item:first-child{border-top:0}
+  .item .t{font-variant-numeric:tabular-nums}
+  .pill{font-size:11px;padding:2px 8px;border-radius:999px;background:rgba(251,191,36,.15);color:var(--warn);margin-left:6px}
+  .bars{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;align-items:end;height:120px;margin:8px 0 4px}
+  .bar{background:var(--blue);border-radius:6px 6px 2px 2px;min-height:2px;position:relative}
+  .bar.ot{background:linear-gradient(to top,var(--blue) var(--reg),var(--warn) var(--reg))}
+  .barlbl{display:grid;grid-template-columns:repeat(7,1fr);gap:6px;text-align:center;font-size:11px;color:var(--muted)}
+  nav{position:fixed;left:0;right:0;bottom:0;background:rgba(15,17,21,.96);border-top:1px solid var(--line);display:flex;padding:6px 6px calc(6px + env(safe-area-inset-bottom));backdrop-filter:blur(8px)}
+  nav button{flex:1;background:transparent;color:var(--muted);font-size:12px;padding:8px 4px;display:flex;flex-direction:column;align-items:center;gap:2px}
+  nav button.act{color:var(--accent)}
+  nav svg{width:22px;height:22px}
+  .hide{display:none!important}
+  dialog{background:var(--card);color:var(--text);border:1px solid var(--line);border-radius:18px;width:min(92vw,440px);padding:18px}
+  dialog::backdrop{background:rgba(0,0,0,.6)}
+  .toast{position:fixed;left:50%;bottom:96px;transform:translateX(-50%);background:#fff;color:#111;padding:10px 16px;border-radius:999px;font-size:14px;opacity:0;transition:.25s;pointer-events:none}
+  .toast.show{opacity:1}
+  .empty{text-align:center;color:var(--muted);padding:18px 0}
+  h3{margin:0 0 8px;font-size:15px}
+</style>
+</head>
+<body>
+<header>
+  <h1>Punch<span>.</span></h1>
+  <div class="status"><i class="dot" id="dot"></i><span id="statusTxt">Off the clock</span></div>
+</header>
+
+<main>
+  <!-- CLOCK -->
+  <section id="v-clock">
+    <div class="card">
+      <div class="timer" id="timer">0:00:00</div>
+      <div class="since" id="since">Tap Clock in to start your shift</div>
+      <div style="margin-top:14px" id="clockBtns"></div>
+      <label for="shiftNote">Note for this shift (optional)</label>
+      <input id="shiftNote" placeholder="Project, job site, task…">
+    </div>
+    <div class="grid3">
+      <div class="stat"><b id="sToday">0.00</b><span>Today (hrs)</span></div>
+      <div class="stat"><b id="sWeek">0.00</b><span>This week</span></div>
+      <div class="stat"><b id="sPay">$0</b><span>Week pay</span></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <div class="row between"><h3>Overtime this week</h3><span class="small muted" id="otInfo"></span></div>
+      <div style="height:10px;background:var(--card2);border-radius:999px;overflow:hidden"><div id="otBar" style="height:100%;width:0;background:var(--accent)"></div></div>
+      <div class="small muted" style="margin-top:6px" id="otLeft"></div>
+    </div>
+  </section>
+
+  <!-- WEEK -->
+  <section id="v-week" class="hide">
+    <div class="card">
+      <div class="row between">
+        <button class="ghost" id="prevW" aria-label="Previous week">‹</button>
+        <div style="text-align:center"><b id="wTitle"></b><div class="small muted" id="wSub"></div></div>
+        <button class="ghost" id="nextW" aria-label="Next week">›</button>
+      </div>
+      <div class="bars" id="bars"></div>
+      <div class="barlbl" id="barLbl"></div>
+    </div>
+    <div class="grid2">
+      <div class="stat"><b id="wReg">0.00</b><span>Regular hrs</span></div>
+      <div class="stat"><b id="wOt">0.00</b><span>Overtime hrs</span></div>
+      <div class="stat"><b id="wTot">0.00</b><span>Total hrs</span></div>
+      <div class="stat"><b id="wPay">$0.00</b><span>Est. gross pay</span></div>
+    </div>
+    <div class="card" style="margin-top:12px">
+      <div class="row between"><h3>Shifts</h3><button id="addBtn">+ Add</button></div>
+      <div class="list" id="wList"></div>
+    </div>
+    <button class="big ghost" id="exportWeek">Export this week (CSV)</button>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="v-settings" class="hide">
+    <div class="card">
+      <h3>Pay</h3>
+      <label for="rate">Hourly rate ($)</label>
+      <input id="rate" class="live" type="number" step="0.01" min="0" inputmode="decimal" placeholder="e.g. 20.00">
+      <div class="grid2">
+        <div><label for="otAfter">Overtime after (hrs / week)</label><input id="otAfter" class="live" type="number" step="0.5" min="0" inputmode="decimal"></div>
+        <div><label for="otMult">Overtime multiplier</label><input id="otMult" class="live" type="number" step="0.05" min="1" inputmode="decimal"></div>
+      </div>
+      <label for="weekStart">Week starts on</label>
+      <select id="weekStart" class="live"><option value="0">Sunday</option><option value="1">Monday</option><option value="6">Saturday</option></select>
+    </div>
+    <div class="card">
+      <h3>Export</h3>
+      <div class="grid2">
+        <div><label for="exFrom">From</label><input id="exFrom" type="date"></div>
+        <div><label for="exTo">To</label><input id="exTo" type="date"></div>
+      </div>
+      <div class="grid2" style="margin-top:12px">
+        <button id="exRange">Export range</button>
+        <button id="exAll">Export everything</button>
+      </div>
+      <p class="small muted"><span id="syncTxt">Saved on this device</span>. Export regularly to keep a backup.</p>
+    </div>
+    <div class="card">
+      <h3>Danger zone</h3>
+      <button class="ghost danger" id="wipe">Delete all shifts</button>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button data-v="clock" class="act"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/></svg>Clock</button>
+  <button data-v="week"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>Reports</button>
+  <button data-v="settings"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>Settings</button>
+</nav>
+
+<dialog id="dlg">
+  <form method="dialog" id="dlgForm">
+    <h3 id="dlgTitle">Shift</h3>
+    <label for="dDate">Date</label><input id="dDate" type="date" required>
+    <div class="grid2">
+      <div><label for="dIn">Clock in</label><input id="dIn" type="time" required></div>
+      <div><label for="dOut">Clock out</label><input id="dOut" type="time" required></div>
+    </div>
+    <label for="dBreak">Unpaid break (minutes)</label><input id="dBreak" type="number" min="0" step="1" inputmode="numeric" value="0">
+    <label for="dNote">Note</label><input id="dNote">
+    <div class="small muted" style="margin-top:8px">If clock out is earlier than clock in, the shift runs past midnight.</div>
+    <div class="row" style="margin-top:16px">
+      <button type="button" class="ghost danger" id="dDel">Delete</button>
+      <div style="flex:1"></div>
+      <button type="button" class="ghost" id="dCancel">Cancel</button>
+      <button type="submit" class="go" id="dSave">Save</button>
+    </div>
+  </form>
+</dialog>
+<dialog id="askDlg"><p id="askMsg" style="margin:0 0 16px"></p><div class="row"><div style="flex:1"></div><button class="ghost" id="askNo">Cancel</button><button class="stop" id="askOk">OK</button></div></dialog>
+<dialog id="csvDlg"><h3>Export · <span id="csvName" class="muted small"></span></h3><textarea id="csvBox" rows="9" readonly style="font:12px/1.4 ui-monospace,monospace;white-space:pre"></textarea><div class="row" style="margin-top:12px"><button class="ghost" id="csvClose">Close</button><div style="flex:1"></div><button id="csvCopy">Copy</button><button class="go" id="csvSave">Download</button></div></dialog>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  // ---------- storage ----------
+  // Local cache (instant, offline) + your private cloud copy when signed in, so hours follow you across devices.
+  const KEY = 'punch.v1';
+  const mem = {};
+  const store = {
+    get(){ try { const s = localStorage.getItem(KEY); return s ? JSON.parse(s) : null; } catch(e){ return mem[KEY] || null; } },
+    set(v){ try { localStorage.setItem(KEY, JSON.stringify(v)); } catch(e){ mem[KEY] = v; } }
+  };
+  const defaults = { shifts: [], settings: { rate: 0, otAfter: 40, otMult: 1.5, weekStart: 1 } };
+  let db = store.get() || structuredClone(defaults);
+  db.settings = Object.assign({}, defaults.settings, db.settings || {});
+  db.shifts = db.shifts || [];
+  const save = () => store.set(db);
+
+  let cloud = null; // collection ref: data/users/<id>
+  const clean = sh => ({ id: sh.id, start: sh.start, end: sh.end ?? null, breaks: sh.breaks.map(b => ({ s: b.s, e: b.e ?? null })), note: sh.note || '' });
+  const syncErr = e => { if (e && e.code === 'quota_exceeded') toast('Cloud storage full'); };
+  const pushShift = sh => { save(); if (cloud) cloud.doc('s_' + sh.id).set(clean(sh)).catch(syncErr); };
+  const dropShift = id => { save(); if (cloud) cloud.doc('s_' + id).delete().catch(syncErr); };
+  let setT; const pushSettings = () => { save(); clearTimeout(setT); setT = setTimeout(() => { if (cloud) cloud.doc('settings').set({ ...db.settings }).catch(syncErr); }, 600); };
+
+  async function connectCloud(){
+    try {
+      const api = window.claude; if (!api?.use) return;
+      const [cdb, user] = await Promise.all([api.use('db'), api.use('user')]);
+      const id = await user?.id(); if (!cdb || !id) return;
+      const col = cdb.collection('data/users/' + id);
+      let first = true;
+      col.onSnapshot(snap => {
+        if (snap.metadata.fromCache && first) return; // wait for a confirmed read before merging
+        const remote = new Map(); let rs = null;
+        snap.docs.forEach(d => { if (d.id === 'settings') rs = d.data(); else if (d.id.startsWith('s_')) remote.set(d.id.slice(2), d.data()); });
+        if (first) {
+          first = false; cloud = col;
+          // one-time merge: upload anything only on this device
+          db.shifts.filter(s => !remote.has(s.id)).forEach(s => { remote.set(s.id, clean(s)); col.doc('s_' + s.id).set(clean(s)).catch(syncErr); });
+          if (!rs) col.doc('settings').set({ ...db.settings }).catch(syncErr);
+          $('syncTxt').textContent = 'Synced to your account';
+        }
+        db.shifts = [...remote.values()].map(s => ({ ...s, breaks: (s.breaks || []).map(b => ({ ...b })) }));
+        if (rs) db.settings = Object.assign({}, defaults.settings, rs);
+        save(); render();
+      }, () => { $('syncTxt').textContent = 'Saved on this device only'; });
+    } catch (e) { /* stays local */ }
+  }
+
+  // shift: {id, start, end|null, breaks:[{s,e|null}], note}
+  const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,7);
+  const $ = id => document.getElementById(id);
+  const H = 3600000;
+
+  // ---------- math ----------
+  const breakMs = (sh, now) => sh.breaks.reduce((t,b) => t + ((b.e ?? now) - b.s), 0);
+  const workMs = (sh, now = Date.now()) => Math.max(0, ((sh.end ?? now) - sh.start) - breakMs(sh, now));
+  const active = () => db.shifts.find(s => s.end == null);
+  const onBreak = sh => sh && sh.breaks.length && sh.breaks[sh.breaks.length-1].e == null;
+
+  function weekStartOf(ts){
+    const d = new Date(ts); d.setHours(0,0,0,0);
+    const diff = (d.getDay() - db.settings.weekStart + 7) % 7;
+    d.setDate(d.getDate() - diff); return d;
+  }
+  const addDays = (d, n) => { const x = new Date(d); x.setDate(x.getDate()+n); return x; };
+  const dayKey = ts => { const d = new Date(ts); return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0'); };
+
+  // Weekly overtime: hours counted in time order; once the week's total passes the threshold, the rest is OT.
+  function weekSummary(ws, now = Date.now()){
+    const we = addDays(ws, 7).getTime();
+    const list = db.shifts.filter(s => s.start >= ws.getTime() && s.start < we).sort((a,b)=>a.start-b.start);
+    const thr = Math.max(0, +db.settings.otAfter || 0) * H;
+    let cum = 0; const days = Array.from({length:7}, () => ({reg:0, ot:0}));
+    const rows = list.map(s => {
+      const w = workMs(s, now);
+      const reg = Math.max(0, Math.min(w, thr - cum)); const ot = w - reg; cum += w;
+      const di = Math.floor((new Date(dayKey(s.start)+'T00:00') - ws) / 864e5);
+      if (days[di]) { days[di].reg += reg; days[di].ot += ot; }
+      return { s, w, reg, ot };
+    });
+    const reg = rows.reduce((t,r)=>t+r.reg,0), ot = rows.reduce((t,r)=>t+r.ot,0);
+    const rate = +db.settings.rate || 0, mult = +db.settings.otMult || 1;
+    const pay = (reg/H)*rate + (ot/H)*rate*mult;
+    return { rows, days, reg, ot, total: reg+ot, pay };
+  }
+
+  // ---------- formatting ----------
+  const hrs = ms => (ms/H).toFixed(2);
+  const money = n => n.toLocaleString(undefined,{style:'currency',currency:'USD'});
+  const clock = ms => { const s = Math.floor(ms/1000); return Math.floor(s/3600)+':'+String(Math.floor(s%3600/60)).padStart(2,'0')+':'+String(s%60).padStart(2,'0'); };
+  const tm = ts => new Date(ts).toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+  const dshort = ts => new Date(ts).toLocaleDateString([], {weekday:'short', month:'short', day:'numeric'});
+  const esc = s => String(s ?? '').replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+
+  function toast(msg){ const t = $('toast'); t.textContent = msg; t.classList.add('show'); clearTimeout(toast.t); toast.t = setTimeout(()=>t.classList.remove('show'), 1800); }
+
+  // ---------- clock actions ----------
+  function clockIn(){ if (active()) return; const sh = { id: uid(), start: Date.now(), end: null, breaks: [], note: $('shiftNote').value.trim() }; db.shifts.push(sh); pushShift(sh); render(); toast('Clocked in'); }
+  function clockOut(){ const a = active(); if (!a) return; const now = Date.now(); if (onBreak(a)) a.breaks[a.breaks.length-1].e = now; a.end = now; a.note = $('shiftNote').value.trim(); $('shiftNote').value=''; pushShift(a); render(); toast('Clocked out · ' + hrs(workMs(a)) + ' hrs'); }
+  function toggleBreak(){ const a = active(); if (!a) return; if (onBreak(a)) { a.breaks[a.breaks.length-1].e = Date.now(); toast('Back to work'); } else { a.breaks.push({ s: Date.now(), e: null }); toast('On break'); } pushShift(a); render(); }
+
+  // ---------- views ----------
+  let view = 'clock', weekOffset = 0;
+  document.querySelectorAll('nav button').forEach(b => b.onclick = () => { view = b.dataset.v; document.querySelectorAll('nav button').forEach(x => x.classList.toggle('act', x===b)); render(); });
+
+  function renderClock(){
+    const a = active(), now = Date.now(), brk = onBreak(a);
+    $('dot').className = 'dot' + (a ? (brk ? ' brk' : ' on') : '');
+    $('statusTxt').textContent = a ? (brk ? 'On break' : 'On the clock') : 'Off the clock';
+    $('timer').textContent = clock(a ? workMs(a, now) : 0);
+    $('since').textContent = a ? ('Clocked in at ' + tm(a.start) + (a.breaks.length ? ' · breaks ' + Math.round(breakMs(a,now)/60000) + ' min' : '')) : 'Tap Clock in to start your shift';
+    const btns = $('clockBtns');
+    const want = a ? (brk ? 'brk' : 'on') : 'off';
+    if (btns.dataset.state !== want) {
+      btns.dataset.state = want;
+      btns.innerHTML = a
+        ? `<div class="grid2"><button class="big brkbtn" id="bBrk">${brk ? 'End break' : 'Start break'}</button><button class="big stop" id="bOut">Clock out</button></div>`
+        : `<button class="big go" id="bIn">Clock in</button>`;
+      if (a) { $('bBrk').onclick = toggleBreak; $('bOut').onclick = clockOut; } else $('bIn').onclick = clockIn;
+      if (a && document.activeElement !== $('shiftNote')) $('shiftNote').value = a.note || '';
+    }
+    const today = dayKey(now);
+    const todayMs = db.shifts.filter(s => dayKey(s.start) === today).reduce((t,s) => t + workMs(s, now), 0);
+    const w = weekSummary(weekStartOf(now), now);
+    $('sToday').textContent = hrs(todayMs);
+    $('sWeek').textContent = hrs(w.total);
+    $('sPay').textContent = db.settings.rate ? money(w.pay) : '—';
+    const thr = (+db.settings.otAfter||0)*H;
+    $('otBar').style.width = thr ? Math.min(100, w.total/thr*100) + '%' : '0';
+    $('otBar').style.background = w.ot > 0 ? 'var(--warn)' : 'var(--accent)';
+    $('otInfo').textContent = hrs(w.total) + ' / ' + (+db.settings.otAfter) + ' hrs';
+    $('otLeft').textContent = w.ot > 0 ? hrs(w.ot) + ' hrs of overtime so far' : hrs(Math.max(0, thr - w.total)) + ' hrs until overtime';
+  }
+
+  function renderWeek(){
+    const ws = addDays(weekStartOf(Date.now()), weekOffset*7), now = Date.now();
+    const w = weekSummary(ws, now);
+    $('wTitle').textContent = weekOffset === 0 ? 'This week' : weekOffset === -1 ? 'Last week' : 'Week of ' + ws.toLocaleDateString([], {month:'short', day:'numeric'});
+    $('wSub').textContent = ws.toLocaleDateString([], {month:'short', day:'numeric'}) + ' – ' + addDays(ws,6).toLocaleDateString([], {month:'short', day:'numeric', year:'numeric'});
+    $('nextW').disabled = weekOffset >= 0; $('nextW').style.opacity = weekOffset >= 0 ? .3 : 1;
+    const max = Math.max(8*H, ...w.days.map(d => d.reg + d.ot));
+    $('bars').innerHTML = w.days.map(d => { const t = d.reg + d.ot; const regPct = t ? d.reg/t*100 : 100;
+      return `<div class="bar ${d.ot ? 'ot' : ''}" style="height:${t/max*100}%;--reg:${regPct}%" title="${hrs(t)} hrs"></div>`; }).join('');
+    $('barLbl').innerHTML = w.days.map((d,i) => `<div>${addDays(ws,i).toLocaleDateString([], {weekday:'narrow'})}<br><b style="color:var(--text)">${(d.reg+d.ot) ? hrs(d.reg+d.ot) : '·'}</b></div>`).join('');
+    $('wReg').textContent = hrs(w.reg); $('wOt').textContent = hrs(w.ot); $('wTot').textContent = hrs(w.total);
+    $('wPay').textContent = db.settings.rate ? money(w.pay) : 'Set rate';
+    $('wList').innerHTML = w.rows.length ? w.rows.slice().reverse().map(r => `
+      <div class="item" data-id="${r.s.id}">
+        <div><b>${dshort(r.s.start)}</b>${r.ot >= 18000 ? '<span class="pill">OT ' + hrs(r.ot) + '</span>' : ''}
+          <div class="small muted t">${tm(r.s.start)} – ${r.s.end ? tm(r.s.end) : 'now'}${r.s.breaks.length ? ' · ' + Math.round(breakMs(r.s, now)/60000) + 'm break' : ''}</div>
+          ${r.s.note ? `<div class="small muted">${esc(r.s.note)}</div>` : ''}</div>
+        <div class="t"><b>${hrs(r.w)}</b> <span class="muted small">h</span></div>
+      </div>`).join('') : '<div class="empty">No shifts this week</div>';
+    $('wList').querySelectorAll('.item').forEach(el => el.onclick = () => openDlg(db.shifts.find(s => s.id === el.dataset.id)));
+  }
+
+  function renderSettings(){
+    const s = db.settings;
+    if (document.activeElement !== $('rate')) $('rate').value = s.rate || '';
+    if (document.activeElement !== $('otAfter')) $('otAfter').value = s.otAfter;
+    if (document.activeElement !== $('otMult')) $('otMult').value = s.otMult;
+    $('weekStart').value = s.weekStart;
+  }
+
+  function render(){
+    ['clock','week','settings'].forEach(v => $('v-'+v).classList.toggle('hide', v !== view));
+    renderClock();
+    if (view === 'week') renderWeek();
+    if (view === 'settings') renderSettings();
+  }
+
+  $('prevW').onclick = () => { weekOffset--; renderWeek(); };
+  $('nextW').onclick = () => { if (weekOffset < 0) { weekOffset++; renderWeek(); } };
+  [['rate','rate'],['otAfter','otAfter'],['otMult','otMult']].forEach(([id,k]) => $(id).oninput = e => { db.settings[k] = parseFloat(e.target.value) || 0; pushSettings(); renderClock(); });
+  $('weekStart').onchange = e => { db.settings.weekStart = +e.target.value; pushSettings(); render(); };
+
+  // ---------- add / edit dialog ----------
+  let editing = null;
+  const toDateInput = ts => dayKey(ts);
+  const toTimeInput = ts => { const d = new Date(ts); return String(d.getHours()).padStart(2,'0') + ':' + String(d.getMinutes()).padStart(2,'0'); };
+  function openDlg(sh){
+    editing = sh || null;
+    const now = Date.now();
+    $('dlgTitle').textContent = sh ? 'Edit shift' : 'Add shift';
+    $('dDel').classList.toggle('hide', !sh);
+    $('dDate').value = toDateInput(sh ? sh.start : now);
+    $('dIn').value = sh ? toTimeInput(sh.start) : '09:00';
+    $('dOut').value = sh ? toTimeInput(sh.end ?? now) : '17:00';
+    $('dBreak').value = sh ? Math.round(breakMs(sh, now)/60000) : 30;
+    $('dNote').value = sh ? (sh.note || '') : '';
+    $('dlg').showModal();
+  }
+  $('addBtn').onclick = () => openDlg(null);
+  $('dCancel').onclick = () => $('dlg').close();
+  $('dDel').onclick = async () => { if (!editing) return; const sh = editing; $('dlg').close(); if (await ask('Delete this shift?', 'Delete')) { db.shifts = db.shifts.filter(s => s !== sh); dropShift(sh.id); render(); toast('Shift deleted'); } };
+  $('dlgForm').onsubmit = e => {
+    e.preventDefault();
+    const start = new Date($('dDate').value + 'T' + $('dIn').value).getTime();
+    let end = new Date($('dDate').value + 'T' + $('dOut').value).getTime();
+    if (end <= start) end += 864e5;
+    const bm = Math.max(0, parseInt($('dBreak').value) || 0) * 60000;
+    if (bm >= end - start) { toast('Break is longer than the shift'); return; }
+    const breaks = bm ? [{ s: start, e: start + bm }] : [];
+    const data = { start, end, breaks, note: $('dNote').value.trim() };
+    let sh; if (editing) sh = Object.assign(editing, data); else { sh = { id: uid(), ...data }; db.shifts.push(sh); }
+    pushShift(sh); $('dlg').close(); render(); toast('Saved');
+  };
+
+
+  // ---------- in-page confirm + CSV sheet ----------
+  function ask(msg, okLabel){
+    return new Promise(res => { $('askMsg').textContent = msg; $('askOk').textContent = okLabel || 'OK';
+      const d = $('askDlg'); d.showModal();
+      $('askOk').onclick = () => { d.close(); res(true); }; $('askNo').onclick = () => { d.close(); res(false); }; d.oncancel = () => res(false); });
+  }
+  let csvText = '', csvName = '';
+  function showCsv(text, name){ csvText = text; csvName = name; $('csvBox').value = text; $('csvName').textContent = name; $('csvDlg').showModal(); }
+  $('csvClose').onclick = () => $('csvDlg').close();
+  $('csvCopy').onclick = async () => { try { await navigator.clipboard.writeText(csvText); toast('Copied'); } catch(e) { $('csvBox').select(); toast('Select all and copy'); } };
+  $('csvSave').onclick = async () => {
+    try { const dl = await window.claude?.use?.('downloads'); if (!dl) throw 0; await dl.save({ filename: csvName, data: new Blob([csvText], {type:'text/csv'}) }); toast('Saved'); }
+    catch(e) { try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([csvText], {type:'text/csv'})); a.download = csvName; a.click(); } catch(_) { toast('Use Copy instead'); } }
+  };
+
+  // ---------- CSV export ----------
+  function csv(fromTs, toTs, name){
+    const now = Date.now();
+    const list = db.shifts.filter(s => s.start >= fromTs && s.start < toTs).sort((a,b)=>a.start-b.start);
+    if (!list.length) { toast('No shifts in that range'); return; }
+    // OT per shift needs the whole week's context
+    const otById = {};
+    const weeks = new Set(list.map(s => weekStartOf(s.start).getTime()));
+    weeks.forEach(w => weekSummary(new Date(w), now).rows.forEach(r => otById[r.s.id] = r));
+    const q = v => { const s = String(v ?? ''); return /[",\n]/.test(s) || /^[=+\-@]/.test(s) ? '"' + (/^[=+\-@]/.test(s) ? "'" : '') + s.replace(/"/g,'""') + '"' : s; };
+    const rate = +db.settings.rate || 0, mult = +db.settings.otMult || 1;
+    const lines = [['Date','Clock in','Clock out','Break (min)','Hours','Regular hrs','Overtime hrs','Pay','Note'].join(',')];
+    let tr = 0, to = 0, tp = 0;
+    list.forEach(s => {
+      const r = otById[s.id] || { w: workMs(s, now), reg: workMs(s, now), ot: 0 };
+      const pay = (r.reg/H)*rate + (r.ot/H)*rate*mult; tr += r.reg; to += r.ot; tp += pay;
+      lines.push([dayKey(s.start), tm(s.start), s.end ? tm(s.end) : 'in progress', Math.round(breakMs(s, now)/60000), hrs(r.w), hrs(r.reg), hrs(r.ot), pay.toFixed(2), s.note].map(q).join(','));
+    });
+    lines.push(['TOTAL','','','',hrs(tr+to),hrs(tr),hrs(to),tp.toFixed(2),''].join(','));
+    const text = lines.join('\n');
+    showCsv(text, name);
+  }
+  $('exportWeek').onclick = () => { const ws = addDays(weekStartOf(Date.now()), weekOffset*7); csv(ws.getTime(), addDays(ws,7).getTime(), 'hours-week-' + dayKey(ws) + '.csv'); };
+  $('exAll').onclick = () => csv(0, 8.64e15, 'hours-all.csv');
+  $('exRange').onclick = () => {
+    const f = $('exFrom').value, t = $('exTo').value;
+    if (!f || !t) { toast('Pick both dates'); return; }
+    csv(new Date(f+'T00:00').getTime(), addDays(new Date(t+'T00:00'),1).getTime(), `hours-${f}-to-${t}.csv`);
+  };
+  $('wipe').onclick = async () => { if (await ask('Delete ALL shifts? This cannot be undone.', 'Delete all')) { const ids = db.shifts.map(s => s.id); db.shifts = []; ids.forEach(dropShift); render(); toast('All shifts deleted'); } };
+
+  // default export range: this month
+  (() => { const d = new Date(); $('exFrom').value = dayKey(new Date(d.getFullYear(), d.getMonth(), 1)); $('exTo').value = dayKey(d); })();
+
+  render();
+  connectCloud();
+  setInterval(() => { if (active()) renderClock(); if (view === 'week' && active() && weekOffset === 0 && !$('dlg').open) renderWeek(); }, 1000);
+  window.__punch = { db: () => db, weekSummary, weekStartOf }; // for testing
+})();
+</script>
+<script type="module">const h=self.claude?.hot,$=i=>document.getElementById(i),v=e=>/checkbox|radio/.test(e.type)?e.checked:e.value,was={},t={},L=new Promise(r=>addEventListener('DOMContentLoaded',r)).then(()=>document.querySelectorAll('input:not(.live),textarea:not([readonly]),select:not(.live)').forEach(e=>{if(/^[cr]|-o/.test(e.type)||!/[^a-z](file|select-m.*|pass(wd|words?|code|phrase|port)?|pwd|[a-z]*(secret|token)|(api|private)[\W_]*keys?|cc(n.*)?|(credit|debit)?card(n.*)?|cv[vc]|security[\W_]*(code|num.*)|ssn|iban|pin(code)?|t?otp|(account|routing)[\W_]*n(um(ber)?|o)|one-time)[^a-z]/i.test(['',e.type,e.id,e.name,e.autocomplete,e.ariaLabel,e.placeholder,e.labels?.[0]?.textContent,''].join().replace(/[A-Z]+/g,c=>' '+c)))was[e.id]=v(e)}));let n=0;for(const x of['keydown','pointerdown'])addEventListener(x,e=>e.isTrusted&&(n=0),true);addEventListener('input',e=>{t[e.target.id]=1;h?.snapshot(()=>({_:Object.keys(t).filter(i=>i in was&&$(i)).map(i=>[i,was[i],v($(i))]),n:n+1}))},true);h?.ready(async d=>{await L;if((n=d.n|0)<9)d._?.forEach(([i,a,b])=>{const e=$(i),c=e&&v(e);if(e&&was[i]===a&&c!==b)if(b===!!b)e.click();else if(e.value=b,e.value!==b)e.value=c;else for(const x of['input','change'])e.dispatchEvent(new Event(x,{bubbles:true}))})})</script>
+</body>
+</html>
